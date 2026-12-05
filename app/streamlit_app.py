@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 from pathlib import Path
+
+_PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
 
 import pymupdf
 import streamlit as st
@@ -34,24 +39,41 @@ def _load_pipeline():
 
 db, retriever, reranker = _load_pipeline()
 
-st.title("Book-Grounded PYQ Answering RAG (Verbatim & Diagram-Aware)")
+st.title("Book-grounded PYQ answering RAG")
 
-tab_answer, tab_review = st.tabs(["Ask / Answer PYQ", "Figure Box Review & Re-Crop"])
+tab_answer, tab_review = st.tabs(["Ask or answer PYQ", "Figure box review and re-crop"])
 
 with tab_answer:
     col_in, col_ans, col_diag = st.columns([1.0, 1.4, 1.0])
 
     with col_in:
-        st.subheader("PYQ Input")
-        input_mode = st.radio("Input type", ["Single Question", "PYQ Text / Paper PDF"], horizontal=True)
-        mode = st.selectbox("Selector mode", ["extractive", "llm"], index=0 if settings.selector_mode == "extractive" else 1)
-        expand = st.checkbox("Hosted LLM query expansion", value=False)
-        marks_override = st.number_input("Marks (0 = auto-detect)", min_value=0, max_value=25, value=0)
+        st.subheader("PYQ input")
+        input_mode = st.segmented_control(
+            "Input type",
+            ["Single Question", "PYQ Text / Paper PDF"],
+            default="Single Question",
+            key="input_mode",
+        ) or "Single Question"
+        mode = st.selectbox(
+            "Selector mode",
+            ["extractive", "llm"],
+            index=0 if settings.selector_mode == "extractive" else 1,
+            key="selector_mode",
+        )
+        expand = st.checkbox("Hosted LLM query expansion", value=False, key="use_expand")
+        marks_override = st.number_input(
+            "Marks (0 = auto-detect)", min_value=0, max_value=25, value=0, key="marks_override"
+        )
 
         results: list[AnswerResult] = []
         if input_mode == "Single Question":
-            q_text = st.text_area("Paste PYQ question", height=140, placeholder="e.g., Explain the brachial plexus and Erb's palsy. [5 marks]")
-            if st.button("Get Verbatim Answer", type="primary") and q_text.strip():
+            q_text = st.text_area(
+                "Paste PYQ question",
+                height=140,
+                placeholder="e.g., Explain the brachial plexus and Erb's palsy. [5 marks]",
+                key="single_question_text",
+            )
+            if st.button("Get verbatim answer", type="primary", key="submit_single") and q_text.strip():
                 with st.spinner("Retrieving and verifying verbatim lines..."):
                     res = answer_question(
                         question=q_text.strip(),
@@ -144,10 +166,15 @@ with tab_answer:
                             out_png,
                             highlight_texts=[ln["text"]],
                         )
-                        st.image(str(out_png), caption=f"{ln['book']} - PDF p. {ln['page_physical']}")
+                        st.image(
+                            str(out_png),
+                            caption=f"{ln['book']} - PDF p. {ln['page_physical']}",
+                            alt=f"Textbook page {ln['page_physical']} from {ln['book']} with selected verbatim sentence highlighted",
+                            width="stretch",
+                        )
 
     with col_diag:
-        st.subheader("Relevant Diagrams")
+        st.subheader("Relevant diagrams")
         if not results:
             st.info("Matching textbook diagrams and page numbers appear here.")
         for res in results:
@@ -160,7 +187,8 @@ with tab_answer:
                 pstr = d.get("page_printed") or d.get("page_physical")
                 cap = f"{d['book']}, p. {pstr} ({d.get('fig_label') or 'Figure'}) | conf={d['confidence']}"
                 if Path(d["image_path"]).exists():
-                    st.image(d["image_path"], caption=cap, use_container_width=True)
+                    alt_txt = d.get("caption") or f"Extracted textbook diagram {d.get('fig_label') or d['fid']} from {d['book']}"
+                    st.image(d["image_path"], caption=cap, alt=alt_txt, width="stretch")
                 if d.get("caption"):
                     st.caption(d["caption"])
                 if st.button("Full-page fallback", key=f"fp_{res.qid}_{d['fid']}"):
@@ -168,27 +196,42 @@ with tab_answer:
                     if book_row:
                         out_png = settings.pages_dir / f"{d['book_id']}_p{d['page_physical']}_full.png"
                         render_page_png(Path(book_row["file_path"]), d["page_physical"], out_png)
-                        st.image(str(out_png), caption=f"Full page {d['page_physical']}")
+                        st.image(
+                            str(out_png),
+                            caption=f"Full page {d['page_physical']}",
+                            alt=f"Full textbook page {d['page_physical']} from {d['book']} containing {d.get('fig_label') or 'diagram'}",
+                            width="stretch",
+                        )
 
 with tab_review:
-    st.subheader("Manual Figure Bounding-Box Adjustment (§12)")
+    st.subheader("Manual figure bounding-box adjustment")
     books = db.list_books()
     if not books:
         st.info("No books registered yet.")
     else:
         book_ids = [b["book_id"] for b in books]
-        sel_bid = st.selectbox("Select Book", book_ids)
+        sel_bid = st.selectbox("Select book", book_ids, key="review_book")
         figs = db.list_book_figures(sel_bid)
         if not figs:
             st.warning(f"No figures extracted yet for {sel_bid}. Run `python -m src.cli extract-figures -b {sel_bid}`.")
         else:
             fid_list = [f"{f['fid']} | p.{f['page_phys']} | {f.get('fig_label') or 'unlabeled'}" for f in figs]
-            chosen_idx = st.selectbox("Select Figure", range(len(figs)), format_func=lambda i: fid_list[i])
+            chosen_idx = st.selectbox(
+                "Select figure",
+                range(len(figs)),
+                format_func=lambda i: fid_list[i],
+                key="review_figure",
+            )
             fig = figs[chosen_idx]
             c1, c2 = st.columns(2)
             with c1:
                 if Path(fig["image_path"]).exists():
-                    st.image(fig["image_path"], caption=f"Current crop: {fig['fid']}")
+                    st.image(
+                        fig["image_path"],
+                        caption=f"Current crop: {fig['fid']}",
+                        alt=fig.get("caption") or f"Cropped textbook figure {fig['fid']} on page {fig['page_phys']}",
+                        width="stretch",
+                    )
             with c2:
                 bbox = json.loads(fig["bbox"])
                 x0 = st.number_input("x0", value=float(bbox[0]))

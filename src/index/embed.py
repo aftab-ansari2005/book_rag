@@ -98,7 +98,12 @@ class Embedder:
     def model(self) -> SentenceTransformer:
         if self._model is None:
             logger.info("Loading embedding model '{}' on device='{}'", self.model_name, self.device)
-            self._model = SentenceTransformer(self.model_name, device=self.device)
+            try:
+                self._model = SentenceTransformer(
+                    self.model_name, device=self.device, local_files_only=True
+                )
+            except Exception:
+                self._model = SentenceTransformer(self.model_name, device=self.device)
         return self._model
 
     def close(self) -> None:

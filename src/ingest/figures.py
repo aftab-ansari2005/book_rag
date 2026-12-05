@@ -69,6 +69,7 @@ def _merge_rects(rects: List[pymupdf.Rect], margin: float = 12.0) -> List[pymupd
 def _detect_raster_rects(page: pymupdf.Page) -> List[pymupdf.Rect]:
     """Detect non-trivial embedded raster image bounding boxes."""
     page_area = max(1.0, page.rect.width * page.rect.height)
+    has_text = len(page.get_text().strip()) >= 80
     out: List[pymupdf.Rect] = []
     for info in page.get_image_info(xrefs=False):
         bbox = info.get("bbox")
@@ -79,10 +80,19 @@ def _detect_raster_rects(page: pymupdf.Page) -> List[pymupdf.Rect]:
         h_px = info.get("height", 0)
         if w_px < 80 or h_px < 80:
             continue
-        if (r.width * r.height) / page_area < 0.01:
+        area_ratio = (r.width * r.height) / page_area
+        if area_ratio < 0.01:
+            continue
+        # Skip full-page decorative backgrounds/watermarks on digital text pages
+        if has_text and area_ratio > 0.85:
+            continue
+        # Skip thin full-width horizontal strips and full-height vertical sidebar ribbons
+        if r.width > page.rect.width * 0.88 and r.height < page.rect.height * 0.12:
+            continue
+        if r.height > page.rect.height * 0.70 and r.width < page.rect.width * 0.14:
             continue
         out.append(r)
-    return out
+    return _merge_rects(out, margin=4.0)
 
 
 def _detect_vector_rects(page: pymupdf.Page) -> List[pymupdf.Rect]:
@@ -246,13 +256,15 @@ def extract_book_figures(
                 for idx, (cand_rect, _) in enumerate(candidates):
                     if idx in used_cands:
                         continue
-                    # Distance vertically between candidate box and caption
+                    # Distance vertically + horizontal alignment penalty for multi-column pages
                     if cand_rect.y1 <= c_rect.y0 + 30:
                         dist = abs(c_rect.y0 - cand_rect.y1)
                     elif cand_rect.y0 >= c_rect.y1 - 30:
                         dist = abs(cand_rect.y0 - c_rect.y1) + 40
                     else:
                         dist = 20.0 if cand_rect.intersects(c_rect) else 9999.0
+                    h_gap = max(0.0, max(cand_rect.x0, c_rect.x0) - min(cand_rect.x1, c_rect.x1))
+                    dist += h_gap * 1.5
                     if dist < 160 and dist < best_dist:
                         best_dist = dist
                         best_idx = idx

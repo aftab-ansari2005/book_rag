@@ -88,34 +88,25 @@ def load_glossary(glossary_path: Optional[str] = None) -> Dict[str, str]:
 
 
 def _llm_expand_queries(question: str, n_variants: int = 2) -> List[str]:
-    """Generate retrieval-only search paraphrases via hosted OpenAI-compatible API."""
+    """Generate retrieval-only search paraphrases via hosted LLM API."""
     if not settings.llm_api_key:
         return []
     try:
-        from openai import OpenAI
+        from src.query.llm_client import call_hosted_json
 
-        client = OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
-        resp = client.chat.completions.create(
-            model=settings.llm_model,
-            temperature=0.0,
-            response_format={"type": "json_object"},
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Generate concise textbook search queries (synonyms / anatomical or "
-                        "technical terms) for finding passages that answer the question. "
-                        'Return JSON: {"queries": ["..."]}. Never answer the question.'
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": f"Question: {question}\nGenerate up to {n_variants} search queries.",
-                },
-            ],
+        parsed = call_hosted_json(
+            system_prompt=(
+                "Generate concise textbook search queries (synonyms / anatomical or "
+                "technical terms) for finding passages that answer the question. "
+                'Return JSON: {"queries": ["..."]}. Never answer the question.'
+            ),
+            user_prompt=f"Question: {question}\nGenerate up to {n_variants} search queries.",
+            response_schema={
+                "type": "object",
+                "properties": {"queries": {"type": "array", "items": {"type": "string"}}},
+                "required": ["queries"],
+            },
         )
-        raw = resp.choices[0].message.content or "{}"
-        parsed = json.loads(raw)
         queries = parsed.get("queries", [])
         return [str(q).strip() for q in queries if str(q).strip()][:n_variants]
     except Exception as exc:

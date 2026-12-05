@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Dict, List, Optional, Tuple
 
 from loguru import logger
+import torch
 from sentence_transformers import CrossEncoder
 
 from src.config import settings
@@ -32,6 +34,26 @@ class CandidateSentence:
     next_sid: Optional[str] = None
 
 
+_FRONTMATTER_TOC_RE = re.compile(
+    r"(?:^\s*(?:Competency:\s*)?[A-Z]{2}\d+\.\d+\b|\s+\d+\s+\d+\s*$)",
+    re.I,
+)
+_ROMAN_PAGE_RE = re.compile(r"^[ivxlcdm]+$", re.I)
+
+
+def _is_non_answer_boilerplate(row: Dict) -> bool:
+    """Filter out TOC / Competency syllabus rows and front-matter index lines."""
+    txt = (row.get("text_raw") or "").strip()
+    if not txt:
+        return True
+    if _FRONTMATTER_TOC_RE.match(txt):
+        return True
+    pp = (row.get("page_printed") or "").strip()
+    if pp and _ROMAN_PAGE_RE.match(pp) and re.search(r"\d+\s*$", txt):
+        return True
+    return False
+
+
 class Reranker:
     """Lazy-loading cross-encoder reranker for chunks and expanded sentences."""
 
@@ -48,7 +70,19 @@ class Reranker:
     def model(self) -> CrossEncoder:
         if self._model is None:
             logger.info("Loading cross-encoder '{}' on device='{}'", self.model_name, self.device)
-            self._model = CrossEncoder(self.model_name, device=self.device)
+            try:
+                self._model = CrossEncoder(
+                    self.model_name,
+                    device=self.device,
+                    local_files_only=True,
+                    activation_fn=torch.nn.Sigmoid(),
+                )
+            except Exception:
+                self._model = CrossEncoder(
+                    self.model_name,
+                    device=self.device,
+                    activation_fn=torch.nn.Sigmoid(),
+                )
         return self._model
 
     def rerank_chunks(
@@ -90,12 +124,13 @@ class Reranker:
                     seed_sids.append(sid)
 
         expanded_rows = db.fetch_sentences_with_neighbours(seed_sids, window=window)
-        # Filter to allowed books and exclude footnotes/standalone headings
+        # Filter to allowed books and exclude footnotes, headings, and TOC/competency lines
         filtered: List[Dict] = [
             r
             for r in expanded_rows
             if r["book_id"] in settings.allowed_books
             and r.get("block_type", "body") not in ("footnote", "heading")
+            and not _is_non_answer_boilerplate(r)
         ]
         if not filtered:
             return []

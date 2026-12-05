@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
-from src.api import app, state
+from src.api import AnswerRequest, answer_endpoint, app, health, state
 from src.db import CorpusDB
 from src.index.build_index import build_all_indexes
 from src.query.export import export_answers_pdf
@@ -91,25 +89,26 @@ def test_pdf_export_and_eval_and_api(tmp_path: Path) -> None:
     assert metrics.verbatim_rate == 1.0
     assert metrics.abstention_accuracy == 1.0
 
-    # 3. FastAPI endpoints (injecting test state directly to avoid lifespan model downloads)
+    # 3. FastAPI endpoints & OpenAPI schema (direct route calls avoid sandbox socketpair block)
+    schema = app.openapi()
+    assert "/answer" in schema["paths"]
+    assert "/answer/paper" in schema["paths"]
+    assert "/figure/{fid}" in schema["paths"]
+    assert "/page/{book_id}/{page_phys}" in schema["paths"]
+
     state.db = db
     state.retriever = retriever
     state.reranker = reranker
-    client = TestClient(app)
 
-    r_health = client.get("/health")
-    assert r_health.status_code == 200
+    assert health() == {"status": "ok"}
 
-    r_ans = client.post("/answer", json={"question": "Explain brachial plexus", "mode": "extractive"})
-    assert r_ans.status_code == 200
-    body = r_ans.json()
-    assert body["status"] == "ok"
-    assert body["verbatim_verified"] is True
-    assert len(body["lines"]) >= 1
+    body = answer_endpoint(AnswerRequest(question="Explain brachial plexus", mode="extractive"))
+    assert body.status == "ok"
+    assert body.verbatim_verified is True
+    assert len(body.lines) >= 1
 
-    r_miss = client.post("/answer", json={"question": "What is the capital of Peru?", "mode": "extractive"})
-    assert r_miss.status_code == 200
-    assert r_miss.json()["status"] == "not_found"
+    miss = answer_endpoint(AnswerRequest(question="What is the capital of Peru?", mode="extractive"))
+    assert miss.status == "not_found"
 
     retriever.close()
     db.close()

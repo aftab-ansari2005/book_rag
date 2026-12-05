@@ -15,7 +15,7 @@ _MARKS_RE = re.compile(
     r"(?:\[\s*(\d{1,2})\s*(?:marks?|m)?\s*\]|\(\s*(\d{1,2})\s*(?:marks?|m)\s*\))",
     re.I,
 )
-_QID_PREFIX_RE = re.compile(r"^\s*(?:Q\.?\s*)?(\d+|[IVX]+)[.)]\s*", re.I)
+_QID_PREFIX_RE = re.compile(r"^\s*(?:Q\.?\s*(\d+|[IVX]+)[.)]?|(\d+|[IVX]+)[.)])\s*", re.I)
 
 _DIAGRAM_RE = re.compile(
     r"\b(?:diagram|draw|sketch|illustrate|label(?:led|ed)?|neat\s+figure|figure)\b",
@@ -95,7 +95,9 @@ def parse_question(raw_text: str, qid: str = "Q1", marks: Optional[int] = None) 
     m = _QID_PREFIX_RE.match(cleaned)
     resolved_qid = qid
     if m and qid == "Q1":
-        resolved_qid = f"Q{m.group(1)}"
+        q_num = m.group(1) or m.group(2)
+        if q_num:
+            resolved_qid = f"Q{q_num}"
 
     resolved_marks = marks if marks is not None else extract_marks(cleaned)
     qtype, needs_diagram = classify_question(cleaned)
@@ -112,7 +114,7 @@ def parse_question(raw_text: str, qid: str = "Q1", marks: Optional[int] = None) 
 
 
 _PAPER_SPLIT_RE = re.compile(
-    r"(?:^|\n)\s*(?:Q\.?\s*(\d+|[IVX]+)[.)]|\((\d+)\)|(\d+)\.)\s+",
+    r"(?:^|\n)\s*(?:Q\.?\s*(\d+|[IVX]+)[.)]?|\((\d+)\)|(\d+)[.)])\s+",
     re.M,
 )
 

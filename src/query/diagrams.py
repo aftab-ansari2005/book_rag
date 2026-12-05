@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -12,6 +13,19 @@ from src.config import settings
 from src.db import CorpusDB
 from src.index.embed import Embedder
 from src.query.pyq_parser import parse_question
+
+
+def _is_decorative_strip(fig: Dict[str, Any]) -> bool:
+    """Reject thin vertical/horizontal page-margin strips even if unlabeled."""
+    if fig.get("fig_label"):
+        return False
+    try:
+        x0, y0, x1, y1 = json.loads(fig["bbox"])
+        w = max(1.0, float(x1) - float(x0))
+        h = max(1.0, float(y1) - float(y0))
+        return w < 65 or h < 50 or max(w / h, h / w) > 5.5
+    except Exception:
+        return False
 
 
 def find_diagrams(
@@ -44,7 +58,10 @@ def find_diagrams(
                 scores[link["fid"]] = max(scores.get(link["fid"], 0.0), w)
         if bid and phys is not None:
             for f in db.get_figures_on_page(bid, int(phys)):
-                scores[f["fid"]] = max(scores.get(f["fid"], 0.0), 0.5)
+                if _is_decorative_strip(f):
+                    continue
+                same_page_w = 0.55 if f.get("fig_label") else 0.25
+                scores[f["fid"]] = max(scores.get(f["fid"], 0.0), same_page_w)
 
     # Semantic search on the Qdrant `figures` collection (if indexed)
     if embedder is not None and qc is not None and qc.collection_exists("figures"):
@@ -83,6 +100,8 @@ def find_diagrams(
             continue
         fig = db.get_figure(fid)
         if not fig or fig["book_id"] not in settings.allowed_books:
+            continue
+        if _is_decorative_strip(fig):
             continue
         results.append(
             {

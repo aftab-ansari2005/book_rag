@@ -198,56 +198,26 @@ def _call_hosted_selector_llm(
     marks: Optional[int],
     candidates: List[CandidateSentence],
 ) -> LLMSelectionSchema:
-    """Call hosted OpenAI-compatible API with strict JSON schema output (IDs only)."""
-    if not settings.llm_api_key:
-        raise RuntimeError("LLM_API_KEY is not configured for Mode B selector.")
+    """Call hosted API with strict JSON schema output (IDs only)."""
+    from src.query.llm_client import call_hosted_json
 
-    from openai import OpenAI
-
-    client = OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
     user_msg = (
         f"Question: {question}\n"
         f"Marks: {marks if marks is not None else 'unspecified'}\n"
         "Sentences:\n"
         + "\n".join(f"[{c.sid}] {c.text_raw}" for c in candidates)
     )
-
-    try:
-        resp = client.beta.chat.completions.parse(
-            model=settings.llm_model,
-            temperature=settings.llm_temperature,
-            seed=42,
-            messages=[
-                {"role": "system", "content": SELECTOR_SYSTEM_PROMPT},
-                {"role": "user", "content": user_msg},
-            ],
-            response_format=LLMSelectionSchema,
-        )
-        parsed = resp.choices[0].message.parsed
-        if parsed is not None:
-            return parsed
-    except Exception:
-        # Fallback for OpenAI-compatible providers that support json_object but not beta.parse
-        pass
-
-    resp = client.chat.completions.create(
-        model=settings.llm_model,
-        temperature=settings.llm_temperature,
-        seed=42,
-        response_format={"type": "json_object"},
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    SELECTOR_SYSTEM_PROMPT
-                    + '\nRespond ONLY with JSON matching: {"selected_ids": ["..."], "insufficient": false}'
-                ),
-            },
-            {"role": "user", "content": user_msg},
-        ],
+    schema = LLMSelectionSchema.model_json_schema()
+    sys_prompt = (
+        SELECTOR_SYSTEM_PROMPT
+        + '\nRespond ONLY with JSON matching: {"selected_ids": ["..."], "insufficient": false}'
     )
-    content = resp.choices[0].message.content or "{}"
-    return LLMSelectionSchema.model_validate_json(content)
+    data = call_hosted_json(
+        system_prompt=sys_prompt,
+        user_prompt=user_msg,
+        response_schema=schema,
+    )
+    return LLMSelectionSchema.model_validate(data)
 
 
 def select_with_llm(
