@@ -1,0 +1,2 @@
+{"qid": "SAMPLE-1", "question": "Explain the brachial plexus and Erb's palsy with a neat diagram.", "marks": 5, "answerable": true, "gold_sids": ["B1:p1:s01", "B1:p1:s03"], "gold_diagram_pages": [{"book_id": "B1", "page_physical": 1}]}
+{"qid": "SAMPLE-2", "question": "What is the capital of Peru?", "marks": 2, "answerable": false, "gold_sids": [], "gold_diagram_pages": []}

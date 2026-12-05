@@ -1,0 +1,35 @@
+# Core PDF & OCR
+pymupdf>=1.24
+ocrmypdf>=16
+pytesseract
+pillow
+opencv-python-headless
+
+# Text normalization & sentence segmentation
+pysbd
+ftfy
+regex
+
+# Embeddings, Retrieval & Reranking (CPU-friendly)
+sentence-transformers>=3.0
+torch
+bm25s
+qdrant-client
+rapidfuzz
+
+# Config, DB, API, UI, CLI
+pydantic>=2
+pydantic-settings
+fastapi
+uvicorn
+streamlit
+typer
+loguru
+pandas
+
+# Hosted LLM API + structured JSON output
+openai
+instructor
+
+# Testing
+pytest
